@@ -43,14 +43,20 @@ enum Diagnostics {
     static let dnsName = "www.microsoft.com"
     static var app: String { "CFBTEL VPN \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") for iPhone" }
 
-    static var phone: String {
+    struct DeviceInfo: Sendable { let phone: String; let deviceID: String; let os: String }
+
+    @MainActor static func deviceInfo() -> DeviceInfo {
+        DeviceInfo(phone: phone, deviceID: deviceID, os: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+    }
+
+    @MainActor static var phone: String {
         var u = utsname()
         uname(&u)
         let model = withUnsafePointer(to: &u.machine) { $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) } }
         return "\(UIDevice.current.model) \(model) (\(Portal.deviceName))"
     }
 
-    static var deviceID: String {
+    @MainActor static var deviceID: String {
         let v = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
         let sum = SHA256.hash(data: Data("cfbtel-vpn:\(v)".utf8)).map { String(format: "%02x", $0) }.joined()
         return "CFB-" + sum.prefix(12).uppercased()
@@ -105,13 +111,14 @@ enum Diagnostics {
             await add(Check(group: me, name: "Offices", status: .warn, detail: "No office is set up in CFBTEL VPN. Use “Add an office (sign in)” on the Home tab."))
         }
         let ifaces = interfaces()
+        let dev = await deviceInfo()
         for o in offices { await checkOffice(o, base: base, ifaces: ifaces, add: add) }
 
         let problems = out.filter { $0.status == .fail }.count
         let warnings = out.filter { $0.status == .warn }.count
-        return DiagResult(checks: out, report: report(offices: offices, checks: out, problems: problems, warnings: warnings, ifaces: ifaces),
+        return DiagResult(checks: out, report: report(offices: offices, checks: out, problems: problems, warnings: warnings, ifaces: ifaces, dev: dev),
                           problems: problems, warnings: warnings, publicKeys: offices.map(\.office.publicKey).filter { !$0.isEmpty },
-                          phone: phone, deviceID: deviceID)
+                          phone: dev.phone, deviceID: dev.deviceID)
     }
 
     private static func checkOffice(_ o: OfficeInfo, base: String?, ifaces: [(String, String)], add: (Check) async -> Void) async {
@@ -316,15 +323,15 @@ enum Diagnostics {
         return m.count > 140 ? String(m.prefix(140)) + "…" : m
     }
 
-    static func report(offices: [OfficeInfo], checks: [Check], problems: Int, warnings: Int, ifaces: [(String, String)]) -> String {
+    static func report(offices: [OfficeInfo], checks: [Check], problems: Int, warnings: Int, ifaces: [(String, String)], dev: DeviceInfo) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
         var s = "CFBTEL VPN diagnostic report\n"
         s += "Created:   \(f.string(from: Date()))\n"
         s += "App:       \(app)\n"
-        s += "iOS:       \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)\n"
-        s += "Phone:     \(phone)\n"
-        s += "Device ID: \(deviceID)\n"
+        s += "iOS:       \(dev.os)\n"
+        s += "Phone:     \(dev.phone)\n"
+        s += "Device ID: \(dev.deviceID)\n"
         s += "Result:    \(problems) problem(s), \(warnings) warning(s)\n\n== Offices ==\n"
         if offices.isEmpty { s += "(none)\n" }
         for o in offices {
