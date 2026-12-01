@@ -43,6 +43,23 @@ xcodebuild test -project CFBTELVPN.xcodeproj -scheme CFBTELVPNPreview -destinati
 with `-demo` (and `-connected`) to see sample offices. `.github/workflows/check.yml` runs the tests, builds the full
 app for devices and keeps screenshots.
 
+## Releasing
+
+Raise `MARKETING_VERSION` in `project.yml` and add a CHANGELOG entry, then run the **Release** workflow
+(`.github/workflows/release.yml`). It signs the app with the Apple Distribution certificate, installs the App Store
+provisioning profiles (creating or renewing them through the App Store Connect API when needed, see
+`tools/asc_profiles.py`), archives with the run number as the build number and uploads to App Store Connect. Testing
+and App Review are then done in App Store Connect.
+
+Repository secrets:
+
+* `IOS_DIST_P12`, `IOS_DIST_P12_PASSWORD`: the Apple Distribution certificate and its private key (`.p12`, base64).
+  Make the key and a CSR on your own computer, create the certificate from the CSR in the Apple Developer account,
+  then bundle the two into a `.p12`.
+* `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`: an App Store Connect API team key (Admin), for the profiles and the
+  upload.
+* `CFBTEL_PORTAL_URL`: the company's VPN page, built into the app.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Open-source parts are listed in the app under About › Open-source licenses.

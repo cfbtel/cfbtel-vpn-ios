@@ -1,0 +1,143 @@
+# Builds CFBTEL VPN for the App Store, signs it with the CFBTEL Apple Distribution certificate and uploads it to
+# App Store Connect (TestFlight first; submitting for review is done in App Store Connect).
+#
+# Secrets: IOS_DIST_P12 (the .p12, base64), IOS_DIST_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's
+# text) and CFBTEL_PORTAL_URL.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.21"
+          cache: false
+
+      - name: Check the secrets
+        env:
+          P12: ${{ secrets.IOS_DIST_P12 }}
+          P12_PW: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          CFBTEL_PORTAL_URL: ${{ secrets.CFBTEL_PORTAL_URL }}
+        run: |
+          missing=""
+          for v in P12 P12_PW ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 CFBTEL_PORTAL_URL; do [ -n "${!v}" ] || missing="$missing $v"; done
+          [ -z "$missing" ] || { echo "Missing secrets (see README):$missing"; exit 1; }
+
+      - name: Tools
+        run: |
+          sudo ln -sf "$(command -v go)" /usr/local/bin/go
+          brew install xcodegen
+          python3 -m pip install --quiet --break-system-packages "pyjwt[crypto]==2.10.1"
+          xcodebuild -version
+
+      - name: Signing certificate
+        env:
+          P12: ${{ secrets.IOS_DIST_P12 }}
+          P12_PW: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kpw=$(openssl rand -hex 24)
+          echo "$P12" | base64 -d > "$RUNNER_TEMP/dist.p12"
+          security create-keychain -p "$kpw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kpw" "$kc"
+          security import "$RUNNER_TEMP/dist.p12" -k "$kc" -P "$P12_PW" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kpw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc"
+          serial=$(openssl pkcs12 -in "$RUNNER_TEMP/dist.p12" -passin env:P12_PW -nokeys -clcerts 2>/dev/null \
+                   | openssl x509 -noout -serial | cut -d= -f2)
+          [ -n "$serial" ] || { echo "Couldn't read the certificate in IOS_DIST_P12 (wrong password?)"; exit 1; }
+          echo "DIST_CERT_SERIAL=$serial" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/dist.p12"
+
+      - name: Provisioning profiles
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey.p8" >> "$GITHUB_ENV"
+          ASC_KEY_PATH="$RUNNER_TEMP/asc/AuthKey.p8" python3 -I tools/asc_profiles.py
+
+      - name: Archive
+        env:
+          CFBTEL_PORTAL_URL: ${{ secrets.CFBTEL_PORTAL_URL }}
+        run: |
+          xcodegen generate
+          mkdir -p build
+          xcodebuild archive -project CFBTELVPN.xcodeproj -scheme CFBTELVPN -configuration Release \
+            -destination "generic/platform=iOS" -archivePath build/CFBTELVPN.xcarchive -derivedDataPath build/dd \
+            CFBTEL_PORTAL_URL="$CFBTEL_PORTAL_URL" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $SIGNING_KEYCHAIN" > build/archive.log 2>&1 \
+            || { grep -E "error:|make: \*\*\*" build/archive.log | head -80; tail -60 build/archive.log; exit 1; }
+          tail -3 build/archive.log
+          app="build/CFBTELVPN.xcarchive/Products/Applications/CFBTEL VPN.app"
+          codesign -dvv "$app" 2>&1 | grep -E "Authority|TeamIdentifier" | head -3
+          codesign -d --entitlements :- "$app/PlugIns/PacketTunnel.appex" | grep -E "packet-tunnel|group.com.cfbtel" || { echo "The VPN extension is missing its entitlements"; exit 1; }
+          v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")
+          b=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist")
+          echo "Built CFBTEL VPN $v ($b)"
+          echo "APP_VERSION=$v ($b)" >> "$GITHUB_ENV"
+
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > build/export.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>65WV9NM49Q</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>com.cfbtel.vpn</key><string>CFBTEL VPN App Store</string>
+              <key>com.cfbtel.vpn.tunnel</key><string>CFBTEL VPN Tunnel App Store</string>
+            </dict>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/CFBTELVPN.xcarchive -exportPath build/export \
+            -exportOptionsPlist build/export.plist \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            > build/export.log 2>&1 || { grep -E "error|Error" build/export.log | head -40; tail -40 build/export.log; exit 1; }
+          tail -5 build/export.log
+          echo "### CFBTEL VPN $APP_VERSION uploaded to App Store Connect" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always()
+        run: |
+          [ -n "$SIGNING_KEYCHAIN" ] && security delete-keychain "$SIGNING_KEYCHAIN" || true
+          rm -rf "$RUNNER_TEMP/asc"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: release-logs
+          path: build/*.log
+          retention-days: 14
