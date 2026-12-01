@@ -1,0 +1,68 @@
+# Builds CFBTEL VPN for iPhone and iPad: unit tests in the simulator, the full app with its VPN extension for real
+# devices (not signed), and screenshots of each screen (iPhone and iPad) as the "check" artifact.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # WireGuardKit's Go bridge (wireguard-apple 1.0.16-27) patches the Go runtime; Go 1.21 is the version it targets.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.21"
+          cache: false
+
+      - name: Tools
+        run: |
+          sudo ln -sf "$(command -v go)" /usr/local/bin/go
+          go version
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Unit tests (simulator)
+        run: |
+          udid=$(bash tools/pick-simulator.sh iphone)
+          mkdir -p build
+          xcodebuild test -project CFBTELVPN.xcodeproj -scheme CFBTELVPNPreview -destination "id=$udid" \
+            -derivedDataPath build/sim -resultBundlePath build/tests.xcresult > build/test.log 2>&1 || { grep -E "error:|failed|FAILED" build/test.log | head -80; tail -40 build/test.log; exit 1; }
+          grep -E "Test Suite|Executed|passed|failed" build/test.log | tail -20
+
+      - name: Build the app with its VPN extension (iPhone/iPad, not signed)
+        run: |
+          xcodebuild build -project CFBTELVPN.xcodeproj -scheme CFBTELVPN -configuration Release \
+            -destination "generic/platform=iOS" -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO PROVISIONING_PROFILE_SPECIFIER="" > build/device.log 2>&1 \
+            || { grep -E "error:|make: \*\*\*|Error [0-9]" build/device.log | head -80; tail -60 build/device.log; exit 1; }
+          tail -5 build/device.log
+          ls -la "build/device/Build/Products/Release-iphoneos/CFBTEL VPN.app/PlugIns/PacketTunnel.appex"
+
+      - name: Screenshots
+        run: OUT=ci-output APP="build/sim/Build/Products/Debug-iphonesimulator/CFBTEL VPN Preview.app" bash tools/simulator-screens.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: check
+          path: |
+            ci-output/
+            build/*.log
+          retention-days: 14

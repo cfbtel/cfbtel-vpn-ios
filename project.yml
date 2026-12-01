@@ -1,0 +1,124 @@
+# CFBTEL VPN for iPhone and iPad. The Xcode project is generated from this file: `xcodegen generate`.
+name: CFBTELVPN
+options:
+  bundleIdPrefix: com.cfbtel
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: 65WV9NM49Q
+    # The company's staff VPN page; CI sets it from the CFBTEL_PORTAL_URL secret, so it isn't in the public source.
+    CFBTEL_PORTAL_URL: ""
+    ENABLE_BITCODE: NO
+    CODE_SIGN_STYLE: Manual
+
+packages:
+  WireGuardKit:
+    url: https://github.com/WireGuard/wireguard-apple
+    revision: 2fec12a6e1f6e3460b6ee483aa00ad29cddadab1 # tag 1.0.16-27
+
+targets:
+  CFBTELVPN:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    settings:
+      base:
+        PRODUCT_NAME: CFBTEL VPN
+        PRODUCT_MODULE_NAME: CFBTELVPN
+        PRODUCT_BUNDLE_IDENTIFIER: com.cfbtel.vpn
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PROVISIONING_PROFILE_SPECIFIER: "CFBTEL VPN App Store"
+    dependencies:
+      - target: PacketTunnel
+        embed: true
+        codeSign: true
+
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - PacketTunnel
+      - Shared
+    settings:
+      base:
+        PRODUCT_NAME: PacketTunnel
+        PRODUCT_BUNDLE_IDENTIFIER: com.cfbtel.vpn.tunnel
+        INFOPLIST_FILE: PacketTunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: PacketTunnel/PacketTunnel.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PROVISIONING_PROFILE_SPECIFIER: "CFBTEL VPN Tunnel App Store"
+    dependencies:
+      - target: WireGuardGoBridgeiOS
+      - package: WireGuardKit
+
+  # Builds wireguard-go (libwg-go.a) for WireGuardKit, as its README asks (Swift packages can't build Go).
+  WireGuardGoBridgeiOS:
+    type: ""
+    platform: iOS
+    legacy:
+      toolPath: /usr/bin/make
+      passSettings: true
+      workingDirectory: ${BUILD_DIR%Build/*}SourcePackages/checkouts/wireguard-apple/Sources/WireGuardKitGo
+    settings:
+      base:
+        SDKROOT: iphoneos
+
+  # The same app without the VPN extension, for the iOS simulator (which can't run VPNs): screenshots and tests.
+  CFBTELVPNPreview:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    settings:
+      base:
+        PRODUCT_NAME: CFBTEL VPN Preview
+        PRODUCT_MODULE_NAME: CFBTELVPN
+        PRODUCT_BUNDLE_IDENTIFIER: com.cfbtel.vpn.preview
+        INFOPLIST_FILE: App/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+    scheme:
+      testTargets:
+        - CFBTELVPNTests
+
+  CFBTELVPNTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: CFBTELVPNPreview
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cfbtel.vpn.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CFBTEL VPN Preview.app/CFBTEL VPN Preview"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+
+schemes:
+  CFBTELVPN:
+    build:
+      targets:
+        CFBTELVPN: all
+    archive:
+      config: Release
