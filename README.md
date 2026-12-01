@@ -2,7 +2,7 @@
 
 CFBTEL's VPN app for iPhone and iPad (iOS 16 or later). It connects to the offices a company's administrator gives
 it access to, over WireGuard® ([WireGuardKit](https://git.zx2c4.com/wireguard-apple), the official WireGuard library
-for Apple platforms, in a packet tunnel extension). "WireGuard" is a registered trademark of Jason A. Donenfeld; this
+for Apple platforms, in a packet tunnel extension; vendored from wireguard-apple 1.0.16-27 in `WireGuardKit/`). "WireGuard" is a registered trademark of Jason A. Donenfeld; this
 is an independent app by CFBTEL and is not endorsed by the WireGuard project. The other apps:
 [Windows](https://github.com/cfbtel/cfbtel-vpn-windows), [Mac](https://github.com/cfbtel/cfbtel-vpn-macos) and
 [Android](https://github.com/cfbtel/cfbtel-vpn-android); all of them use the same sign-in.

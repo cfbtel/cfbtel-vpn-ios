@@ -5,7 +5,7 @@ enum Licenses {
     static let text = """
 CFBTEL VPN for iPhone and iPad is built with these open-source projects. Thank you to their authors.
 
-WireGuardKit (wireguard-apple) — Copyright © 2018-2026 WireGuard LLC. MIT License.
+WireGuardKit (wireguard-apple 1.0.16-27) — Copyright © 2018-2026 WireGuard LLC. MIT License.
 https://git.zx2c4.com/wireguard-apple
 
 wireguard-go — Copyright (C) 2017-2026 WireGuard LLC. MIT License.
